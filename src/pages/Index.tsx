@@ -1,13 +1,46 @@
-// Update this page (the content is just a fallback if you fail to update the page)
+import { useState } from 'react';
+import { StudentProvider } from '@/contexts/StudentContext';
+import PortalSelection from '@/components/PortalSelection';
+import AdminLogin from '@/components/AdminLogin';
+import AdminDashboard from '@/components/AdminDashboard';
+import StudentPortal from '@/components/StudentPortal';
+
+type View = 'portal-selection' | 'admin-login' | 'admin-dashboard' | 'student-portal';
 
 const Index = () => {
+  const [currentView, setCurrentView] = useState<View>('portal-selection');
+
+  const handlePortalSelect = (portal: 'admin' | 'student') => {
+    if (portal === 'admin') {
+      setCurrentView('admin-login');
+    } else {
+      setCurrentView('student-portal');
+    }
+  };
+
+  const handleAdminLogin = () => {
+    setCurrentView('admin-dashboard');
+  };
+
+  const handleBack = () => {
+    setCurrentView('portal-selection');
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <div className="text-center">
-        <h1 className="mb-4 text-4xl font-bold">Welcome to Your Blank App</h1>
-        <p className="text-xl text-muted-foreground">Start building your amazing project here!</p>
-      </div>
-    </div>
+    <StudentProvider>
+      {currentView === 'portal-selection' && (
+        <PortalSelection onSelectPortal={handlePortalSelect} />
+      )}
+      {currentView === 'admin-login' && (
+        <AdminLogin onLogin={handleAdminLogin} onBack={handleBack} />
+      )}
+      {currentView === 'admin-dashboard' && (
+        <AdminDashboard onLogout={handleBack} />
+      )}
+      {currentView === 'student-portal' && (
+        <StudentPortal onBack={handleBack} />
+      )}
+    </StudentProvider>
   );
 };
 
