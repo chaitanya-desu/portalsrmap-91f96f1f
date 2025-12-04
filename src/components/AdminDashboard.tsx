@@ -38,6 +38,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
     dept: '',
     marks: '',
     cgpa: '',
+    password: '',
   });
 
   // Search states
@@ -47,7 +48,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
   const [searchMax, setSearchMax] = useState('');
 
   const resetForm = () => {
-    setFormData({ roll: '', name: '', dept: '', marks: '', cgpa: '' });
+    setFormData({ roll: '', name: '', dept: '', marks: '', cgpa: '', password: '' });
   };
 
   const handleAdd = () => {
@@ -78,6 +79,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
       dept: formData.dept.trim().toUpperCase(),
       marks,
       cgpa: cgpa && cgpa >= 0 ? cgpa : undefined,
+      password: formData.password.trim() || `pass${roll}`,
     });
 
     if (success) {
@@ -132,6 +134,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
       dept: student.dept,
       marks: student.marks.toString(),
       cgpa: student.cgpa.toString(),
+      password: student.password,
     });
     setShowEditModal(true);
   };
@@ -311,6 +314,12 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
               placeholder={`CGPA (leave empty to auto-compute: marks/${CGPA_DIVISOR})`}
               value={formData.cgpa}
               onChange={(e) => setFormData({ ...formData, cgpa: e.target.value })}
+            />
+            <Input
+              type="text"
+              placeholder="Password (leave empty for default: pass{roll})"
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
             />
             <Button className="w-full" onClick={handleAdd}>
               Add Student
