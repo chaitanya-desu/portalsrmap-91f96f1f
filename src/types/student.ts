@@ -4,6 +4,7 @@ export interface Student {
   dept: string;
   marks: number;
   cgpa: number;
+  password: string;
 }
 
 export const CGPA_DIVISOR = 9.5;

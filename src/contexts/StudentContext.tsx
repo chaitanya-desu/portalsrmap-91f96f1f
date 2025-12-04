@@ -5,8 +5,10 @@ interface StudentContextType {
   students: Student[];
   addStudent: (student: Omit<Student, 'cgpa'> & { cgpa?: number }) => boolean;
   updateStudent: (roll: number, updates: Partial<Student>) => boolean;
+  updateStudentMarks: (roll: number, marks: number) => boolean;
   deleteStudent: (roll: number) => boolean;
   getStudentByRoll: (roll: number) => Student | undefined;
+  validateStudentLogin: (roll: number, password: string) => Student | null;
   searchStudents: (criteria: SearchCriteria) => Student[];
 }
 
@@ -22,13 +24,13 @@ const StudentContext = createContext<StudentContextType | undefined>(undefined);
 
 const STORAGE_KEY = 'srms_students';
 
-// Sample data
+// Sample data with passwords
 const initialStudents: Student[] = [
-  { roll: 101, name: 'Rahul Kumar', dept: 'CSE', marks: 85.5, cgpa: 9.0 },
-  { roll: 102, name: 'Priya Sharma', dept: 'EEE', marks: 78.0, cgpa: 8.21 },
-  { roll: 103, name: 'Amit Singh', dept: 'MECH', marks: 72.5, cgpa: 7.63 },
-  { roll: 104, name: 'Sneha Patel', dept: 'CSE', marks: 91.0, cgpa: 9.58 },
-  { roll: 105, name: 'Vikram Reddy', dept: 'CIVIL', marks: 68.0, cgpa: 7.16 },
+  { roll: 101, name: 'Rahul Kumar', dept: 'CSE', marks: 85.5, cgpa: 9.0, password: 'pass101' },
+  { roll: 102, name: 'Priya Sharma', dept: 'EEE', marks: 78.0, cgpa: 8.21, password: 'pass102' },
+  { roll: 103, name: 'Amit Singh', dept: 'MECH', marks: 72.5, cgpa: 7.63, password: 'pass103' },
+  { roll: 104, name: 'Sneha Patel', dept: 'CSE', marks: 91.0, cgpa: 9.58, password: 'pass104' },
+  { roll: 105, name: 'Vikram Reddy', dept: 'CIVIL', marks: 68.0, cgpa: 7.16, password: 'pass105' },
 ];
 
 export const StudentProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -85,6 +87,24 @@ export const StudentProvider: React.FC<{ children: ReactNode }> = ({ children })
     return students.find(s => s.roll === roll);
   };
 
+  const validateStudentLogin = (roll: number, password: string): Student | null => {
+    const student = students.find(s => s.roll === roll && s.password === password);
+    return student || null;
+  };
+
+  const updateStudentMarks = (roll: number, marks: number): boolean => {
+    const index = students.findIndex(s => s.roll === roll);
+    if (index === -1) return false;
+
+    setStudents(prev => prev.map(s => {
+      if (s.roll === roll) {
+        return { ...s, marks, cgpa: calculateCGPA(marks) };
+      }
+      return s;
+    }));
+    return true;
+  };
+
   const searchStudents = (criteria: SearchCriteria): Student[] => {
     return students.filter(s => {
       switch (criteria.type) {
@@ -111,8 +131,10 @@ export const StudentProvider: React.FC<{ children: ReactNode }> = ({ children })
       students,
       addStudent,
       updateStudent,
+      updateStudentMarks,
       deleteStudent,
       getStudentByRoll,
+      validateStudentLogin,
       searchStudents,
     }}>
       {children}
