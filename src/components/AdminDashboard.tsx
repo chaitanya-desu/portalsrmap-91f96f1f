@@ -3,7 +3,7 @@ import { Shield, ArrowLeft, Plus, Users, Search, Edit, Trash2, X } from 'lucide-
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useStudents } from '@/contexts/StudentContext';
-import { Student, calculateCGPA, CGPA_DIVISOR } from '@/types/student';
+import { Student, SubjectMarks, SUBJECT_NAMES, calculateCGPA, getDefaultSubjects } from '@/types/student';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -36,25 +36,23 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
     roll: '',
     name: '',
     dept: '',
-    marks: '',
-    cgpa: '',
     password: '',
   });
+  const [subjectMarks, setSubjectMarks] = useState<SubjectMarks>(getDefaultSubjects());
 
   // Search states
-  const [searchType, setSearchType] = useState<'roll' | 'name' | 'dept' | 'marks' | 'cgpa'>('name');
+  const [searchType, setSearchType] = useState<'roll' | 'name' | 'dept' | 'cgpa'>('name');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMin, setSearchMin] = useState('');
   const [searchMax, setSearchMax] = useState('');
 
   const resetForm = () => {
-    setFormData({ roll: '', name: '', dept: '', marks: '', cgpa: '', password: '' });
+    setFormData({ roll: '', name: '', dept: '', password: '' });
+    setSubjectMarks(getDefaultSubjects());
   };
 
   const handleAdd = () => {
     const roll = parseInt(formData.roll);
-    const marks = parseFloat(formData.marks);
-    const cgpa = formData.cgpa ? parseFloat(formData.cgpa) : undefined;
 
     if (!roll || roll <= 0) {
       toast.error('Please enter a valid roll number');
@@ -68,17 +66,20 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
       toast.error('Please enter a department');
       return;
     }
-    if (isNaN(marks) || marks < 0 || marks > 100) {
-      toast.error('Please enter valid marks (0-100)');
-      return;
+
+    // Validate all subject marks
+    for (const [key, value] of Object.entries(subjectMarks)) {
+      if (value < 0 || value > 100) {
+        toast.error(`Invalid marks for ${SUBJECT_NAMES[key as keyof SubjectMarks]}`);
+        return;
+      }
     }
 
     const success = addStudent({
       roll,
       name: formData.name.trim(),
       dept: formData.dept.trim().toUpperCase(),
-      marks,
-      cgpa: cgpa && cgpa >= 0 ? cgpa : undefined,
+      subjects: subjectMarks,
       password: formData.password.trim() || `pass${roll}`,
     });
 
@@ -94,14 +95,11 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
   const handleEdit = () => {
     if (!editingStudent) return;
 
-    const marks = parseFloat(formData.marks);
-    const cgpa = formData.cgpa ? parseFloat(formData.cgpa) : undefined;
-
     const updates: Partial<Student> = {};
     if (formData.name.trim()) updates.name = formData.name.trim();
     if (formData.dept.trim()) updates.dept = formData.dept.trim().toUpperCase();
-    if (!isNaN(marks) && marks >= 0 && marks <= 100) updates.marks = marks;
-    if (cgpa !== undefined && cgpa >= 0) updates.cgpa = cgpa;
+    updates.subjects = subjectMarks;
+    updates.cgpa = calculateCGPA(subjectMarks);
 
     const success = updateStudent(editingStudent.roll, updates);
 
@@ -132,10 +130,9 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
       roll: student.roll.toString(),
       name: student.name,
       dept: student.dept,
-      marks: student.marks.toString(),
-      cgpa: student.cgpa.toString(),
       password: student.password,
     });
+    setSubjectMarks(student.subjects);
     setShowEditModal(true);
   };
 
@@ -148,15 +145,15 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
       results = searchStudents({ type: 'name', query: searchQuery });
     } else if (searchType === 'dept') {
       results = searchStudents({ type: 'dept', query: searchQuery });
-    } else if (searchType === 'marks' || searchType === 'cgpa') {
+    } else if (searchType === 'cgpa') {
       if (searchMin && searchMax) {
         results = searchStudents({
-          type: searchType,
+          type: 'cgpa',
           minValue: parseFloat(searchMin),
           maxValue: parseFloat(searchMax),
         });
       } else if (searchQuery) {
-        results = searchStudents({ type: searchType, exactValue: parseFloat(searchQuery) });
+        results = searchStudents({ type: 'cgpa', exactValue: parseFloat(searchQuery) });
       } else {
         toast.error('Please enter search criteria');
         return;
@@ -172,6 +169,12 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
   };
 
   const displayedStudents = searchResults ?? students;
+
+  // Calculate average marks for display
+  const getAvgMarks = (subjects: SubjectMarks) => {
+    const values = Object.values(subjects);
+    return (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1);
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -231,7 +234,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
                   <th className="text-left p-4 font-semibold text-foreground">Roll</th>
                   <th className="text-left p-4 font-semibold text-foreground">Name</th>
                   <th className="text-left p-4 font-semibold text-foreground">Department</th>
-                  <th className="text-left p-4 font-semibold text-foreground">Marks</th>
+                  <th className="text-left p-4 font-semibold text-foreground">Avg Marks</th>
                   <th className="text-left p-4 font-semibold text-foreground">CGPA</th>
                   <th className="text-center p-4 font-semibold text-foreground">Actions</th>
                 </tr>
@@ -250,7 +253,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
                       <td className="p-4 font-medium text-foreground">{student.roll}</td>
                       <td className="p-4 text-foreground">{student.name}</td>
                       <td className="p-4 text-foreground">{student.dept}</td>
-                      <td className="p-4 text-foreground">{student.marks.toFixed(2)}</td>
+                      <td className="p-4 text-foreground">{getAvgMarks(student.subjects)}</td>
                       <td className="p-4 text-foreground">{student.cgpa.toFixed(2)}</td>
                       <td className="p-4">
                         <div className="flex justify-center gap-2">
@@ -282,45 +285,57 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
 
       {/* Add Student Modal */}
       <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-display">Add New Student</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 mt-4">
-            <Input
-              type="number"
-              placeholder="Roll Number"
-              value={formData.roll}
-              onChange={(e) => setFormData({ ...formData, roll: e.target.value })}
-            />
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                type="number"
+                placeholder="Roll Number"
+                value={formData.roll}
+                onChange={(e) => setFormData({ ...formData, roll: e.target.value })}
+              />
+              <Input
+                placeholder="Department (e.g., CSE)"
+                value={formData.dept}
+                onChange={(e) => setFormData({ ...formData, dept: e.target.value })}
+              />
+            </div>
             <Input
               placeholder="Name"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             />
             <Input
-              placeholder="Department (e.g., CSE, EEE)"
-              value={formData.dept}
-              onChange={(e) => setFormData({ ...formData, dept: e.target.value })}
-            />
-            <Input
-              type="number"
-              placeholder="Marks (0-100)"
-              value={formData.marks}
-              onChange={(e) => setFormData({ ...formData, marks: e.target.value })}
-            />
-            <Input
-              type="number"
-              placeholder={`CGPA (leave empty to auto-compute: marks/${CGPA_DIVISOR})`}
-              value={formData.cgpa}
-              onChange={(e) => setFormData({ ...formData, cgpa: e.target.value })}
-            />
-            <Input
               type="text"
-              placeholder="Password (leave empty for default: pass{roll})"
+              placeholder="Password (default: pass{roll})"
               value={formData.password}
               onChange={(e) => setFormData({ ...formData, password: e.target.value })}
             />
+            
+            <div className="border-t pt-4">
+              <p className="text-sm font-medium text-foreground mb-3">Subject Marks (0-100)</p>
+              <div className="grid grid-cols-2 gap-3">
+                {(Object.keys(SUBJECT_NAMES) as (keyof SubjectMarks)[]).map((key) => (
+                  <div key={key}>
+                    <label className="text-xs text-muted-foreground">{SUBJECT_NAMES[key]}</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={subjectMarks[key]}
+                      onChange={(e) => setSubjectMarks({ ...subjectMarks, [key]: parseFloat(e.target.value) || 0 })}
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                CGPA Preview: {calculateCGPA(subjectMarks).toFixed(2)} (Grade Point Average)
+              </p>
+            </div>
+            
             <Button className="w-full" onClick={handleAdd}>
               Add Student
             </Button>
@@ -330,7 +345,7 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
 
       {/* Edit Student Modal */}
       <Dialog open={showEditModal} onOpenChange={setShowEditModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-display">Edit Student (Roll: {editingStudent?.roll})</DialogTitle>
           </DialogHeader>
@@ -345,18 +360,28 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
               value={formData.dept}
               onChange={(e) => setFormData({ ...formData, dept: e.target.value })}
             />
-            <Input
-              type="number"
-              placeholder="Marks (0-100)"
-              value={formData.marks}
-              onChange={(e) => setFormData({ ...formData, marks: e.target.value })}
-            />
-            <Input
-              type="number"
-              placeholder="CGPA"
-              value={formData.cgpa}
-              onChange={(e) => setFormData({ ...formData, cgpa: e.target.value })}
-            />
+            
+            <div className="border-t pt-4">
+              <p className="text-sm font-medium text-foreground mb-3">Subject Marks (0-100)</p>
+              <div className="grid grid-cols-2 gap-3">
+                {(Object.keys(SUBJECT_NAMES) as (keyof SubjectMarks)[]).map((key) => (
+                  <div key={key}>
+                    <label className="text-xs text-muted-foreground">{SUBJECT_NAMES[key]}</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={subjectMarks[key]}
+                      onChange={(e) => setSubjectMarks({ ...subjectMarks, [key]: parseFloat(e.target.value) || 0 })}
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                CGPA Preview: {calculateCGPA(subjectMarks).toFixed(2)} (Grade Point Average)
+              </p>
+            </div>
+            
             <Button className="w-full" onClick={handleEdit}>
               Update Student
             </Button>
@@ -379,12 +404,11 @@ const AdminDashboard = ({ onLogout }: AdminDashboardProps) => {
                 <SelectItem value="roll">Roll Number</SelectItem>
                 <SelectItem value="name">Name</SelectItem>
                 <SelectItem value="dept">Department</SelectItem>
-                <SelectItem value="marks">Marks</SelectItem>
                 <SelectItem value="cgpa">CGPA</SelectItem>
               </SelectContent>
             </Select>
 
-            {(searchType === 'marks' || searchType === 'cgpa') ? (
+            {searchType === 'cgpa' ? (
               <>
                 <Input
                   type="number"

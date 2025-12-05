@@ -3,7 +3,7 @@ import { Briefcase, ArrowLeft, Edit, Users, Search, X, Save } from 'lucide-react
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useStudents } from '@/contexts/StudentContext';
-import { Student, CGPA_DIVISOR, calculateCGPA } from '@/types/student';
+import { Student, SubjectMarks, SUBJECT_NAMES, calculateCGPA, getGrade } from '@/types/student';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -20,33 +20,35 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
   const { students, updateStudentMarks, searchStudents } = useStudents();
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
-  const [newMarks, setNewMarks] = useState('');
+  const [subjectMarks, setSubjectMarks] = useState<SubjectMarks | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Student[] | null>(null);
 
   const openEditModal = (student: Student) => {
     setEditingStudent(student);
-    setNewMarks(student.marks.toString());
+    setSubjectMarks({ ...student.subjects });
     setShowEditModal(true);
   };
 
   const handleUpdateMarks = () => {
-    if (!editingStudent) return;
+    if (!editingStudent || !subjectMarks) return;
 
-    const marks = parseFloat(newMarks);
-    if (isNaN(marks) || marks < 0 || marks > 100) {
-      toast.error('Please enter valid marks (0-100)');
-      return;
+    // Validate all marks
+    for (const [key, value] of Object.entries(subjectMarks)) {
+      if (value < 0 || value > 100) {
+        toast.error(`Invalid marks for ${SUBJECT_NAMES[key as keyof SubjectMarks]}`);
+        return;
+      }
     }
 
-    const success = updateStudentMarks(editingStudent.roll, marks);
+    const success = updateStudentMarks(editingStudent.roll, subjectMarks);
 
     if (success) {
-      const newCgpa = calculateCGPA(marks);
+      const newCgpa = calculateCGPA(subjectMarks);
       toast.success(`Marks updated! New CGPA: ${newCgpa.toFixed(2)}`);
       setShowEditModal(false);
       setEditingStudent(null);
-      setNewMarks('');
+      setSubjectMarks(null);
     } else {
       toast.error('Failed to update marks');
     }
@@ -59,7 +61,6 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
       return;
     }
 
-    // Search by name or roll
     const roll = parseInt(searchQuery);
     let results: Student[];
 
@@ -77,8 +78,14 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
 
   const displayedStudents = searchResults ?? students;
 
+  // Calculate average marks for display
+  const getAvgMarks = (subjects: SubjectMarks) => {
+    const values = Object.values(subjects);
+    return (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1);
+  };
+
   // Preview CGPA calculation
-  const previewCgpa = newMarks ? calculateCGPA(parseFloat(newMarks) || 0) : 0;
+  const previewCgpa = subjectMarks ? calculateCGPA(subjectMarks) : 0;
 
   return (
     <div className="min-h-screen bg-background">
@@ -135,7 +142,7 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
         {/* Info Note */}
         <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 mb-6">
           <p className="text-sm text-amber-800 dark:text-amber-200">
-            <strong>Note:</strong> As staff, you can only edit student marks. CGPA is automatically calculated using the formula: <code className="bg-amber-100 dark:bg-amber-900 px-1 rounded">CGPA = marks / {CGPA_DIVISOR}</code>
+            <strong>Note:</strong> You can edit student marks for 6 subjects. CGPA is automatically calculated using the grade point system (90+: 10, 80-89: 9, 70-79: 8, 60-69: 7, 50-59: 6, 45-49: 5, 40-44: 4, &lt;40: 0).
           </p>
         </div>
 
@@ -148,7 +155,7 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
                   <th className="text-left p-4 font-semibold text-foreground">Roll</th>
                   <th className="text-left p-4 font-semibold text-foreground">Name</th>
                   <th className="text-left p-4 font-semibold text-foreground">Department</th>
-                  <th className="text-left p-4 font-semibold text-foreground">Marks</th>
+                  <th className="text-left p-4 font-semibold text-foreground">Avg Marks</th>
                   <th className="text-left p-4 font-semibold text-foreground">CGPA</th>
                   <th className="text-center p-4 font-semibold text-foreground">Edit Marks</th>
                 </tr>
@@ -167,7 +174,7 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
                       <td className="p-4 font-medium text-foreground">{student.roll}</td>
                       <td className="p-4 text-foreground">{student.name}</td>
                       <td className="p-4 text-foreground">{student.dept}</td>
-                      <td className="p-4 text-foreground">{student.marks.toFixed(2)}</td>
+                      <td className="p-4 text-foreground">{getAvgMarks(student.subjects)}</td>
                       <td className="p-4 text-foreground">{student.cgpa.toFixed(2)}</td>
                       <td className="p-4">
                         <div className="flex justify-center">
@@ -192,11 +199,11 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
 
       {/* Edit Marks Modal */}
       <Dialog open={showEditModal} onOpenChange={setShowEditModal}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-display">Edit Marks</DialogTitle>
           </DialogHeader>
-          {editingStudent && (
+          {editingStudent && subjectMarks && (
             <div className="space-y-4 mt-4">
               <div className="bg-muted rounded-xl p-4">
                 <p className="text-sm text-muted-foreground">Student</p>
@@ -205,29 +212,33 @@ const StaffDashboard = ({ onLogout }: StaffDashboardProps) => {
               </div>
 
               <div>
-                <label className="text-sm font-medium text-foreground mb-2 block">
-                  Current Marks: {editingStudent.marks.toFixed(2)}
-                </label>
-                <Input
-                  type="number"
-                  placeholder="Enter new marks (0-100)"
-                  value={newMarks}
-                  onChange={(e) => setNewMarks(e.target.value)}
-                  min="0"
-                  max="100"
-                  step="0.01"
-                />
+                <p className="text-sm font-medium text-foreground mb-3">Subject Marks (0-100)</p>
+                <div className="grid grid-cols-2 gap-3">
+                  {(Object.keys(SUBJECT_NAMES) as (keyof SubjectMarks)[]).map((key) => (
+                    <div key={key}>
+                      <label className="text-xs text-muted-foreground flex justify-between">
+                        <span>{SUBJECT_NAMES[key]}</span>
+                        <span className="font-medium">Grade: {getGrade(subjectMarks[key])}</span>
+                      </label>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={subjectMarks[key]}
+                        onChange={(e) => setSubjectMarks({ ...subjectMarks, [key]: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
-              {newMarks && !isNaN(parseFloat(newMarks)) && (
-                <div className="bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl p-4">
-                  <p className="text-sm text-green-800 dark:text-green-200">
-                    <strong>Preview:</strong> New CGPA will be <strong>{previewCgpa.toFixed(2)}</strong>
-                    <br />
-                    <span className="text-xs opacity-75">(calculated as {newMarks} / {CGPA_DIVISOR})</span>
-                  </p>
-                </div>
-              )}
+              <div className="bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl p-4">
+                <p className="text-sm text-green-800 dark:text-green-200">
+                  <strong>Preview:</strong> New CGPA will be <strong>{previewCgpa.toFixed(2)}</strong>
+                  <br />
+                  <span className="text-xs opacity-75">(Average of grade points for all 6 subjects)</span>
+                </p>
+              </div>
 
               <Button className="w-full" onClick={handleUpdateMarks}>
                 <Save className="w-4 h-4 mr-2" />
