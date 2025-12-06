@@ -1,0 +1,677 @@
+/* srms_final.c
+   SRMS with 3 portals and 6-subject marks + grade points.
+
+   - Admin portal (password: admin123)
+       * Add student (including password)
+       * Update student (name, dept, marks[6], password)
+       * Delete student
+       * Display all
+       * Search by roll / name
+   - Staff portal (password: staff123)
+       * Can only edit marks of 6 subjects
+       * Grade points and CGPA are auto-recomputed
+       * Can quick search and display all (read-only)
+   - Student portal
+       * Login with roll + password (set by admin)
+       * Can only view: dept, marks[6], gradepoints[6], CGPA
+
+   Data is stored in binary file students.dat.
+   After any change we write a fresh CSV snapshot students.csv.
+*/
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <stdbool.h>
+
+#define DATAFILE "students.dat"
+#define CSVFILE  "students.csv"
+#define TMP_CSV  "tmp_students.csv"
+
+#define NAME_LEN 50
+#define DEPT_LEN 30
+#define PWD_LEN  32
+#define LINE_BUF 512
+#define SUBJECTS 6
+
+typedef struct {
+    int   roll;
+    char  name[NAME_LEN];
+    char  dept[DEPT_LEN];
+    float marks[SUBJECTS];       // 6 subjects
+    float gradepoints[SUBJECTS]; // 6 grade points
+    float cgpa;                  // average of gradepoints
+    char  password[PWD_LEN];
+} Student;
+
+/* ------------ Utility helpers ------------ */
+
+void read_line(char *buf, int len) {
+    if (fgets(buf, len, stdin)) {
+        size_t n = strlen(buf);
+        while (n > 0 && (buf[n-1] == '\n' || buf[n-1] == '\r')) {
+            buf[n-1] = '\0';
+            n--;
+        }
+    } else if (len > 0) {
+        buf[0] = '\0';
+    }
+}
+
+void trim(char *s) {
+    if (!s) return;
+    char *start = s;
+    while (*start && isspace((unsigned char)*start)) start++;
+    if (start != s) memmove(s, start, strlen(start) + 1);
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[n-1])) {
+        s[n-1] = '\0';
+        n--;
+    }
+}
+
+void to_lower_str(char *s) {
+    for (; *s; ++s) *s = (char)tolower((unsigned char)*s);
+}
+
+void csv_escape_write(FILE *f, const char *s) {
+    fputc('"', f);
+    if (!s) {
+        fputc('"', f);
+        return;
+    }
+    for (const char *p = s; *p; ++p) {
+        if (*p == '"') { fputc('"', f); fputc('"', f); }
+        else fputc(*p, f);
+    }
+    fputc('"', f);
+}
+
+/* ------------ Gradepoint + CGPA ------------ */
+
+float marks_to_gradepoint(float m) {
+    if (m >= 90.0f) return 10.0f;
+    if (m >= 80.0f) return 9.0f;
+    if (m >= 70.0f) return 8.0f;
+    if (m >= 60.0f) return 7.0f;
+    if (m >= 50.0f) return 6.0f;
+    if (m >= 40.0f) return 5.0f;
+    return 0.0f; // fail
+}
+
+void compute_gradepoints_and_cgpa(Student *s) {
+    float sum = 0.0f;
+    for (int i = 0; i < SUBJECTS; ++i) {
+        s->gradepoints[i] = marks_to_gradepoint(s->marks[i]);
+        sum += s->gradepoints[i];
+    }
+    s->cgpa = sum / SUBJECTS;
+}
+
+/* ------------ File helpers ------------ */
+
+int roll_exists(int roll) {
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) return 0;
+    Student s;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) {
+            fclose(fp);
+            return 1;
+        }
+    }
+    fclose(fp);
+    return 0;
+}
+
+/* Write CSV snapshot from binary (we never read CSV) */
+int write_csv_from_binary(void) {
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) {
+        // nothing yet
+        remove(CSVFILE);
+        return 0;
+    }
+
+    FILE *out = fopen(TMP_CSV, "w");
+    if (!out) {
+        fclose(fp);
+        return -1;
+    }
+
+    // header
+    fprintf(out, "roll,name,dept");
+    for (int i = 1; i <= SUBJECTS; ++i) fprintf(out, ",marks%d", i);
+    for (int i = 1; i <= SUBJECTS; ++i) fprintf(out, ",gp%d", i);
+    fprintf(out, ",cgpa,password\n");
+
+    Student s;
+    int count = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        fprintf(out, "%d,", s.roll);
+        csv_escape_write(out, s.name); fputc(',', out);
+        csv_escape_write(out, s.dept);
+        for (int i = 0; i < SUBJECTS; ++i)
+            fprintf(out, ",%.2f", s.marks[i]);
+        for (int i = 0; i < SUBJECTS; ++i)
+            fprintf(out, ",%.2f", s.gradepoints[i]);
+        fprintf(out, ",%.2f,", s.cgpa);
+        csv_escape_write(out, s.password);
+        fputc('\n', out);
+        count++;
+    }
+
+    fclose(fp);
+    fclose(out);
+
+    remove(CSVFILE);
+    if (rename(TMP_CSV, CSVFILE) != 0) return -1;
+    return count;
+}
+
+/* ------------ Input instructions ------------ */
+
+void input_instructions(void) {
+    printf("\n--- INPUT FORMAT ---\n");
+    printf("Roll      : integer (unique)\n");
+    printf("Name      : string (spaces allowed)\n");
+    printf("Department: short code (CSE, ECE, etc.)\n");
+    printf("Marks     : 6 subjects (0-100)\n");
+    printf("Gradepoints are auto from marks, CGPA = average of 6 GPs.\n");
+    printf("Student password is set by admin; default is pass{roll}.\n\n");
+}
+
+/* ------------ Admin CRUD ------------ */
+
+void addStudent(void) {
+    Student s;
+    memset(&s, 0, sizeof(s));
+
+    printf("\n[ADMIN] Add new student\n");
+    printf("Enter Roll: ");
+    if (scanf("%d", &s.roll) != 1) {
+        printf("Invalid roll.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    if (s.roll <= 0) { printf("Roll must be positive.\n"); return; }
+    if (roll_exists(s.roll)) { printf("Roll already exists.\n"); return; }
+
+    printf("Enter Name: ");
+    read_line(s.name, NAME_LEN);
+    trim(s.name);
+    if (!s.name[0]) { printf("Name cannot be empty.\n"); return; }
+
+    printf("Enter Department: ");
+    read_line(s.dept, DEPT_LEN);
+    trim(s.dept);
+    if (!s.dept[0]) { printf("Department cannot be empty.\n"); return; }
+
+    for (int i = 0; i < SUBJECTS; ++i) {
+        printf("Enter marks for Subject %d: ", i+1);
+        if (scanf("%f", &s.marks[i]) != 1) {
+            printf("Invalid marks.\n");
+            while (getchar() != '\n');
+            return;
+        }
+        while (getchar() != '\n');
+        if (s.marks[i] < 0.0f) s.marks[i] = 0.0f;
+        if (s.marks[i] > 100.0f) s.marks[i] = 100.0f;
+    }
+
+    compute_gradepoints_and_cgpa(&s);
+
+    printf("Set password (leave blank for default pass{roll}): ");
+    read_line(s.password, PWD_LEN);
+    trim(s.password);
+    if (!s.password[0]) {
+        snprintf(s.password, PWD_LEN, "pass%d", s.roll);
+    }
+
+    FILE *fp = fopen(DATAFILE, "ab");
+    if (!fp) {
+        perror("Cannot open data file");
+        return;
+    }
+    fwrite(&s, sizeof(Student), 1, fp);
+    fclose(fp);
+
+    write_csv_from_binary();
+
+    printf("Student added successfully. (Password: %s)\n", s.password);
+}
+
+void displayAllStudents(void) {
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) {
+        printf("No records found.\n");
+        return;
+    }
+    Student s;
+    printf("\n%-6s %-20s %-10s %-5s\n", "Roll", "Name", "Dept", "CGPA");
+    printf("---------------------------------------------\n");
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        printf("%-6d %-20s %-10s %-5.2f\n", s.roll, s.name, s.dept, s.cgpa);
+    }
+    fclose(fp);
+}
+
+void viewStudentFull(const Student *s) {
+    printf("\nRoll : %d\n", s->roll);
+    printf("Name : %s\n", s->name);
+    printf("Dept : %s\n", s->dept);
+    for (int i = 0; i < SUBJECTS; ++i) {
+        printf("Sub%d : Marks %.2f  GP %.2f\n", i+1, s->marks[i], s->gradepoints[i]);
+    }
+    printf("CGPA : %.2f\n", s->cgpa);
+}
+
+void searchByRoll(void) {
+    printf("Enter roll: ");
+    int roll;
+    if (scanf("%d", &roll) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) { printf("No records.\n"); return; }
+    Student s;
+    int found = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) {
+            viewStudentFull(&s);
+            found = 1;
+            break;
+        }
+    }
+    if (!found) printf("Roll %d not found.\n", roll);
+    fclose(fp);
+}
+
+void searchByName(void) {
+    printf("Enter name or part of name: ");
+    char q[NAME_LEN];
+    read_line(q, NAME_LEN);
+    trim(q);
+    if (!q[0]) { printf("Empty query.\n"); return; }
+    to_lower_str(q);
+
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) { printf("No records.\n"); return; }
+    Student s;
+    int found = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        char tmp[NAME_LEN];
+        strncpy(tmp, s.name, NAME_LEN);
+        tmp[NAME_LEN-1] = '\0';
+        to_lower_str(tmp);
+        if (strstr(tmp, q)) {
+            printf("Roll %d  Name: %s  Dept: %s  CGPA: %.2f\n", s.roll, s.name, s.dept, s.cgpa);
+            found = 1;
+        }
+    }
+    if (!found) printf("No matches.\n");
+    fclose(fp);
+}
+
+void adminUpdateStudent(void) {
+    printf("Enter roll to update: ");
+    int roll;
+    if (scanf("%d", &roll) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    FILE *fp = fopen(DATAFILE, "rb+");
+    if (!fp) { printf("No records.\n"); return; }
+    Student s;
+    int found = 0;
+    long pos = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) {
+            found = 1;
+            pos = ftell(fp) - sizeof(Student);
+            break;
+        }
+    }
+    if (!found) {
+        printf("Roll not found.\n");
+        fclose(fp);
+        return;
+    }
+
+    printf("Current details:\n");
+    viewStudentFull(&s);
+
+    char buf[128];
+
+    printf("\nNew name (blank to keep): ");
+    read_line(buf, sizeof(buf));
+    trim(buf);
+    if (buf[0]) strncpy(s.name, buf, NAME_LEN-1);
+
+    printf("New department (blank to keep): ");
+    read_line(buf, sizeof(buf));
+    trim(buf);
+    if (buf[0]) strncpy(s.dept, buf, DEPT_LEN-1);
+
+    printf("Edit marks? (y/n): ");
+    read_line(buf, sizeof(buf));
+    if (buf[0] == 'y' || buf[0] == 'Y') {
+        for (int i = 0; i < SUBJECTS; ++i) {
+            printf("Sub%d current %.2f  -> new (or -1 to keep): ", i+1, s.marks[i]);
+            float m;
+            if (scanf("%f", &m) == 1) {
+                if (m >= 0.0f) {
+                    if (m > 100.0f) m = 100.0f;
+                    s.marks[i] = m;
+                }
+            }
+            while (getchar() != '\n');
+        }
+        compute_gradepoints_and_cgpa(&s);
+    }
+
+    printf("New password (blank to keep): ");
+    read_line(buf, sizeof(buf));
+    trim(buf);
+    if (buf[0]) strncpy(s.password, buf, PWD_LEN-1);
+
+    fseek(fp, pos, SEEK_SET);
+    fwrite(&s, sizeof(Student), 1, fp);
+    fflush(fp);
+    fclose(fp);
+
+    write_csv_from_binary();
+    printf("Student updated.\n");
+}
+
+void adminDeleteStudent(void) {
+    printf("Enter roll to delete: ");
+    int roll;
+    if (scanf("%d", &roll) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) { printf("No records.\n"); return; }
+    FILE *tmp = fopen("tmp.dat", "wb");
+    if (!tmp) { perror("tmp"); fclose(fp); return; }
+
+    Student s;
+    int deleted = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) deleted = 1;
+        else fwrite(&s, sizeof(Student), 1, tmp);
+    }
+    fclose(fp);
+    fclose(tmp);
+
+    if (deleted) {
+        remove(DATAFILE);
+        rename("tmp.dat", DATAFILE);
+        write_csv_from_binary();
+        printf("Deleted.\n");
+    } else {
+        remove("tmp.dat");
+        printf("Roll not found.\n");
+    }
+}
+
+/* ------------ Admin portal ------------ */
+
+bool admin_login(void) {
+    const char *ADMIN_PASS = "admin123";
+    char buf[64];
+    int attempts = 3;
+    while (attempts-- > 0) {
+        printf("Enter admin password (attempts %d): ", attempts+1);
+        read_line(buf, sizeof(buf));
+        if (strcmp(buf, ADMIN_PASS) == 0) return true;
+        printf("Incorrect.\n");
+    }
+    return false;
+}
+
+void adminMenu(void) {
+    if (!admin_login()) {
+        printf("Admin login failed.\n");
+        return;
+    }
+    while (1) {
+        printf("\n--- ADMIN MENU ---\n");
+        printf("1. Add Student\n2. Display All\n3. Search by Roll\n4. Search by Name\n");
+        printf("5. Update Student\n6. Delete Student\n7. Input Instructions\n8. Back\n");
+        printf("Choice: ");
+        int ch;
+        if (scanf("%d", &ch) != 1) { while (getchar() != '\n'); continue; }
+        while (getchar() != '\n');
+        switch (ch) {
+            case 1: addStudent(); break;
+            case 2: displayAllStudents(); break;
+            case 3: searchByRoll(); break;
+            case 4: searchByName(); break;
+            case 5: adminUpdateStudent(); break;
+            case 6: adminDeleteStudent(); break;
+            case 7: input_instructions(); break;
+            case 8: return;
+            default: printf("Invalid choice.\n");
+        }
+    }
+}
+
+/* ------------ Staff portal ------------ */
+
+bool staff_login(void) {
+    const char *STAFF_PASS = "staff123";
+    char buf[64];
+    int attempts = 3;
+    while (attempts-- > 0) {
+        printf("Enter staff password (attempts %d): ", attempts+1);
+        read_line(buf, sizeof(buf));
+        if (strcmp(buf, STAFF_PASS) == 0) return true;
+        printf("Incorrect.\n");
+    }
+    return false;
+}
+
+void staff_edit_marks(void) {
+    printf("Enter roll to edit marks: ");
+    int roll;
+    if (scanf("%d", &roll) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    FILE *fp = fopen(DATAFILE, "rb+");
+    if (!fp) { printf("No records.\n"); return; }
+    Student s;
+    int found = 0;
+    long pos = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) {
+            found = 1;
+            pos = ftell(fp) - sizeof(Student);
+            break;
+        }
+    }
+    if (!found) {
+        printf("Roll not found.\n");
+        fclose(fp);
+        return;
+    }
+
+    printf("Current marks and gradepoints for %s (roll %d):\n",
+           s.name, s.roll);
+    for (int i = 0; i < SUBJECTS; ++i) {
+        printf("Sub%d: Marks %.2f  GP %.2f\n", i+1, s.marks[i], s.gradepoints[i]);
+    }
+
+    printf("Enter subject number to edit (1-%d, 0 = all): ", SUBJECTS);
+    int subj;
+    if (scanf("%d", &subj) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        fclose(fp);
+        return;
+    }
+    while (getchar() != '\n');
+
+    if (subj == 0) {
+        for (int i = 0; i < SUBJECTS; ++i) {
+            printf("New marks for Sub%d (or -1 to keep): ", i+1);
+            float m;
+            if (scanf("%f", &m) == 1) {
+                if (m >= 0.0f) {
+                    if (m > 100.0f) m = 100.0f;
+                    s.marks[i] = m;
+                }
+            }
+            while (getchar() != '\n');
+        }
+    } else if (subj >= 1 && subj <= SUBJECTS) {
+        printf("New marks for Sub%d: ", subj);
+        float m;
+        if (scanf("%f", &m) == 1) {
+            if (m >= 0.0f) {
+                if (m > 100.0f) m = 100.0f;
+                s.marks[subj-1] = m;
+            }
+        }
+        while (getchar() != '\n');
+    } else {
+        printf("Invalid subject.\n");
+        fclose(fp);
+        return;
+    }
+
+    compute_gradepoints_and_cgpa(&s);
+
+    printf("\nPreview after update:\n");
+    for (int i = 0; i < SUBJECTS; ++i) {
+        printf("Sub%d: Marks %.2f  GP %.2f\n", i+1, s.marks[i], s.gradepoints[i]);
+    }
+    printf("New CGPA: %.2f\nConfirm (y/n): ", s.cgpa);
+    char ans[8];
+    read_line(ans, sizeof(ans));
+    if (ans[0] == 'y' || ans[0] == 'Y') {
+        fseek(fp, pos, SEEK_SET);
+        fwrite(&s, sizeof(Student), 1, fp);
+        fflush(fp);
+        write_csv_from_binary();
+        printf("Marks updated.\n");
+    } else {
+        printf("Cancelled.\n");
+    }
+
+    fclose(fp);
+}
+
+void staffMenu(void) {
+    if (!staff_login()) {
+        printf("Staff login failed.\n");
+        return;
+    }
+    while (1) {
+        printf("\n--- STAFF MENU ---\n");
+        printf("1. Search by Roll\n2. Search by Name\n3. Edit Marks\n4. Display All\n5. Back\n");
+        printf("Choice: ");
+        int ch;
+        if (scanf("%d", &ch) != 1) { while (getchar() != '\n'); continue; }
+        while (getchar() != '\n');
+        switch (ch) {
+            case 1: searchByRoll(); break;
+            case 2: searchByName(); break;
+            case 3: staff_edit_marks(); break;
+            case 4: displayAllStudents(); break;
+            case 5: return;
+            default: printf("Invalid choice.\n");
+        }
+    }
+}
+
+/* ------------ Student portal ------------ */
+
+void studentPortal(void) {
+    printf("Enter roll: ");
+    int roll;
+    if (scanf("%d", &roll) != 1) {
+        printf("Invalid.\n");
+        while (getchar() != '\n');
+        return;
+    }
+    while (getchar() != '\n');
+
+    printf("Enter password: ");
+    char pwd[PWD_LEN];
+    read_line(pwd, PWD_LEN);
+    trim(pwd);
+
+    FILE *fp = fopen(DATAFILE, "rb");
+    if (!fp) { printf("No records.\n"); return; }
+    Student s;
+    int found = 0;
+    while (fread(&s, sizeof(Student), 1, fp) == 1) {
+        if (s.roll == roll) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(fp);
+
+    if (!found) {
+        printf("Roll not found.\n");
+        return;
+    }
+    if (strcmp(s.password, pwd) != 0) {
+        printf("Incorrect password.\n");
+        return;
+    }
+
+    printf("\n[STUDENT VIEW]\n");
+    viewStudentFull(&s);
+}
+
+/* ------------ main ------------ */
+
+int main(void) {
+    printf("SRMS (6 subjects) with Admin / Staff / Student portals\n");
+    input_instructions();
+
+    // start with fresh CSV snapshot (binary is source of truth)
+    write_csv_from_binary();
+
+    while (1) {
+        printf("\n--- PORTAL SELECTION ---\n");
+        printf("1. Admin Portal\n2. Staff Portal\n3. Student Portal\n4. Exit\n");
+        printf("Choice: ");
+        int ch;
+        if (scanf("%d", &ch) != 1) { while (getchar() != '\n'); continue; }
+        while (getchar() != '\n');
+
+        switch (ch) {
+            case 1: adminMenu(); break;
+            case 2: staffMenu(); break;
+            case 3: studentPortal(); break;
+            case 4:
+                write_csv_from_binary();
+                printf("Exiting...\n");
+                return 0;
+            default:
+                printf("Invalid choice.\n");
+        }
+    }
+}
